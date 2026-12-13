@@ -623,3 +623,5 @@ html[data-theme="dark"] .coach-loading { color: #aeb6aa; }
 .panel-width-control input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-color: var(--width-edge); background: var(--width-fill); box-shadow: 0 0 0 1px var(--width-fill); }
 html[data-theme="dark"] .panel-width-control { --width-track: #53604f; --width-fill: #a9c79d; --width-edge: #202520; }
 html[data-theme="dark"] .panel-width-control input[type="range"]::-webkit-slider-runnable-track, html[data-theme="dark"] .panel-width-control input[type="range"]::-moz-range-track { background: transparent; }
+.ask-doubt-selection { position: fixed; z-index: 120; transform: translateX(-50%); border: 1px solid #596f53; border-radius: 8px; background: #526b4d; color: #fff; box-shadow: 0 4px 14px #0003; padding: 8px 13px; font: 600 13px "DM Sans", sans-serif; cursor: pointer; }
+.ask-doubt-selection:focus-visible { outline: 3px solid #9caf94; outline-offset: 2px; }

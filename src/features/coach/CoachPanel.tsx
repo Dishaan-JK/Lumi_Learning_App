@@ -11,7 +11,7 @@ import './coach.css'
 
 const assistant = { path: '/api/assistant', label: 'Lumi Coach' }
 const defaultPrompts = ['Explain this simply', 'Quiz me one question at a time', 'Find related notes']
-export function CoachPanel({ isOpen, note, canvas, notes = [], settings = {}, openSessionId, openSessionRequest, presentation, onMoveToSide, onMoveToMain, onStartFocus, onOpenNote, onOpenCanvas, onNewChat, onSessionChange, onClose }: { isOpen: boolean; note?: LumiNote; canvas?: LumiCanvas; notes?: LumiNote[]; settings?: LumiApplicationSettings; openSessionId?: string | null; openSessionRequest?: number; presentation: 'main' | 'side'; onMoveToSide: () => void; onMoveToMain: () => void; onStartFocus?: (action: FocusAgentAction) => boolean; onOpenNote?: (note: LumiNote) => void; onOpenCanvas?: (canvas: LumiCanvas) => void; onNewChat?: () => void; onSessionChange?: (sessionId: string | null) => void; onClose: () => void }) {
+export function CoachPanel({ doubtRequest, isOpen, note, canvas, notes = [], settings = {}, openSessionId, openSessionRequest, presentation, onMoveToSide, onMoveToMain, onStartFocus, onOpenNote, onOpenCanvas, onNewChat, onSessionChange, onClose }: { doubtRequest?: { id: number; prompt: string } | null; isOpen: boolean; note?: LumiNote; canvas?: LumiCanvas; notes?: LumiNote[]; settings?: LumiApplicationSettings; openSessionId?: string | null; openSessionRequest?: number; presentation: 'main' | 'side'; onMoveToSide: () => void; onMoveToMain: () => void; onStartFocus?: (action: FocusAgentAction) => boolean; onOpenNote?: (note: LumiNote) => void; onOpenCanvas?: (canvas: LumiCanvas) => void; onNewChat?: () => void; onSessionChange?: (sessionId: string | null) => void; onClose: () => void }) {
   const drawer = useRef<HTMLElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const queryClient = useQueryClient()
@@ -49,6 +49,15 @@ export function CoachPanel({ isOpen, note, canvas, notes = [], settings = {}, op
     setMessages([])
     setError(null)
   }, [openSessionId, openSessionRequest, sessionKey])
+
+  useEffect(() => {
+    const onCoursePrompt = (event: Event) => {
+      const prompt = (event as CustomEvent<string>).detail
+      if (typeof prompt === 'string') setDraft(prompt)
+    }
+    window.addEventListener('lumi:course-prompt', onCoursePrompt)
+    return () => window.removeEventListener('lumi:course-prompt', onCoursePrompt)
+  }, [])
 
   useEffect(() => { onSessionChange?.(sessionId) }, [sessionId, onSessionChange])
 
@@ -143,6 +152,7 @@ ${canvasesBefore.map((item) => {
       const completedMessages: LumiChatMessage[] = [...(context?.previousMessages ?? []), { role: 'user', text: prompt }, { role: 'assistant', text: reply || 'The agent completed without a text response.' }]
       setMessages(completedMessages)
       if (result.sessionId) queryClient.setQueryData(lumiQueryKeys.agentConversation(agentPath, result.sessionId), completedMessages)
+      void queryClient.invalidateQueries({ queryKey: ['courses'] })
       // Refresh the persisted objects before opening them so cards and the editor
       // can resolve their content immediately, including notes in new canvases.
       const refreshed = await Promise.allSettled([
@@ -180,6 +190,13 @@ ${canvasesBefore.map((item) => {
     setDraft('')
     send.mutate(value)
   }
+
+  const handledDoubt = useRef(0)
+  useEffect(() => {
+    if (!isOpen || !doubtRequest || doubtRequest.id === handledDoubt.current || send.isPending || (sessionId && history.isFetching)) return
+    handledDoubt.current = doubtRequest.id
+    send.mutate(doubtRequest.prompt)
+  }, [doubtRequest, isOpen, send.isPending, sessionId, history.isFetching])
 
   return <div className={`coach-overlay ${presentation === 'side' ? 'is-docked' : 'is-main'} ${isOpen ? '' : 'is-hidden'}`} role="presentation" aria-hidden={!isOpen} onMouseDown={(event) => { if (event.target === event.currentTarget && presentation === 'main') onClose() }}><aside ref={drawer} className="coach-drawer" role={presentation === 'main' ? 'dialog' : undefined} aria-modal={presentation === 'main' ? true : undefined} aria-label={agent.label} onKeyDown={presentation === 'main' ? handleDrawerKey : undefined}>
     <header className="coach-header"><div className="coach-heading-mark"><Bot aria-hidden="true" /></div><div className="coach-agent-heading"><p className="eyebrow">Learning companion</p><strong>{agent.label}</strong></div><button type="button" className="coach-placement-button" aria-label={presentation === 'main' ? 'Move chat to side' : 'Move chat to main screen'} title={presentation === 'main' ? 'Move chat to side' : 'Move chat to main screen'} onClick={presentation === 'main' ? onMoveToSide : onMoveToMain}>{presentation === 'main' ? <PanelRightClose aria-hidden="true" /> : <PanelRightOpen aria-hidden="true" />}<span>{presentation === 'main' ? 'Move to side' : 'Move to main'}</span></button><button type="button" className="coach-new-chat" disabled={send.isPending} onClick={() => void startNew()}><Plus aria-hidden="true" />New Chat</button><button type="button" className="small-icon-button" aria-label="Close Coach" onClick={onClose}><X aria-hidden="true" /></button></header>

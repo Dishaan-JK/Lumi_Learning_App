@@ -202,14 +202,26 @@ export interface LumiLearningRecord {
   patterns: Array<Record<string, unknown>>
   dueReviews: Array<Record<string, unknown>>
 }
-export function getProfilePreferences(): Promise<{ preferences: string[] }> { return request('/api/profile') }
-export function addProfilePreference(preference: string): Promise<{ preferences: string[] }> {
+export interface LumiUserPreference {
+  text: string
+  scope: 'profile' | 'conversation' | 'topic'
+  topic?: string
+  sessionId?: string
+  createdAt?: string
+  expiresAt?: string
+}
+export interface LumiProfilePreferences {
+  preferences: string[]
+  preferenceRecords?: LumiUserPreference[]
+}
+export function getProfilePreferences(): Promise<LumiProfilePreferences> { return request('/api/profile') }
+export function addProfilePreference(preference: string): Promise<LumiProfilePreferences> {
   return request('/api/profile/preferences', { method: 'POST', body: JSON.stringify({ preference }) })
 }
-export function removeProfilePreference(preference: string): Promise<{ preferences: string[] }> {
+export function removeProfilePreference(preference: string): Promise<LumiProfilePreferences> {
   return request('/api/profile/preferences', { method: 'DELETE', body: JSON.stringify({ preference }) })
 }
-export function clearProfile(): Promise<{ preferences: string[] }> { return request('/api/profile', { method: 'DELETE' }) }
+export function clearProfile(): Promise<LumiProfilePreferences> { return request('/api/profile', { method: 'DELETE' }) }
 export function getLearningRecord(): Promise<LumiLearningRecord> { return request('/api/learning-record') }
 export function clearLearningRecord(): Promise<LumiLearningRecord> { return request('/api/learning-record', { method: 'DELETE' }) }
 export function getWorkspaceStatus(): Promise<LumiWorkspaceStatus> { return request('/api/workspace/status') }
@@ -284,9 +296,18 @@ export async function streamAgentMessage(agentPath: string, sessionId: string | 
     const chunk = event.message as { modelChunk?: { content?: unknown } } | undefined
     const token = visibleMessageText(chunk?.modelChunk?.content)
     if (token) { reply += token; onText(reply) }
-    const result = event.result as { sessionId?: unknown; state?: { sessionId?: unknown } } | undefined
+    const result = event.result as { sessionId?: unknown; state?: { sessionId?: unknown }; finishReason?: unknown; error?: { message?: unknown; status?: unknown }; message?: { role?: unknown; content?: unknown } } | undefined
+    if (result?.finishReason === 'failed' || result?.error) {
+      const detail = typeof result.error?.message === 'string' ? result.error.message : 'The AI provider could not complete this request. Please try again.'
+      throw new Error(detail)
+    }
+    if (result?.finishReason === 'aborted') throw new Error('The response was interrupted. Please try again.')
     const receivedSession = result?.sessionId ?? result?.state?.sessionId
     if (typeof receivedSession === 'string') latestSessionId = receivedSession
+    if (!reply && (result?.message?.role === 'model' || result?.message?.role === 'assistant') && !hasToolParts(result.message.content)) {
+      reply = visibleMessageText(result.message.content)
+      if (reply) onText(reply)
+    }
   }
   while (true) {
     const { value, done } = await reader.read()
@@ -297,6 +318,7 @@ export async function streamAgentMessage(agentPath: string, sessionId: string | 
     if (done) break
   }
   if (buffer.trim()) readFrame(buffer)
+  if (!reply.trim()) throw new Error('Lumi did not receive a response from the AI provider. Please try again.')
   return { sessionId: latestSessionId, text: reply }
 }
 
@@ -313,4 +335,13 @@ export async function uploadAttachment(file: File): Promise<string> {
   const response = await request<{ id: string }>('/api/attachments/upload', { method: 'POST', body: JSON.stringify({ data: btoa(binary), contentType: file.type }) })
   if (!/^[a-f0-9]{32}\.(png|jpg|gif|webp)$/.test(response.id)) throw new Error('The local service returned an invalid attachment id.')
   return `/api/attachments/${response.id}`
+}
+
+export interface LumiCourseWidget { type: 'text' | 'callout' | 'reflection' | 'quiz'; title: string; content: string; options?: string[]; answerIndex?: number; explanation?: string }
+export interface LumiCourse { id: string; title: string; description: string; pages: Array<{ title: string; summary?: string; estimatedMinutes?: number; widgets: LumiCourseWidget[] }>; createdAt: string }
+export async function getCourses(): Promise<LumiCourse[]> {
+  const response = await fetch(new URL('/api/courses', configuredServiceUrl))
+  if (response.status === 404) throw new Error('The running Lumi service is an older version. Restart the Lumi backend to load courses.')
+  if (!response.ok) throw new Error(`Could not load courses (service returned ${response.status}).`)
+  return response.json() as Promise<LumiCourse[]>
 }

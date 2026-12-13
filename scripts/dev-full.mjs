@@ -49,6 +49,13 @@ if (!await isReachable()) {
   await waitForBackend()
 }
 
+try {
+  const courseResponse = await fetch(`${backendUrl}/api/courses`)
+  if (courseResponse.status === 404) {
+    console.warn(`The Lumi backend at ${backendUrl} does not support courses. Restart the existing backend to load the current code.`)
+  }
+} catch { /* The regular backend availability check reports connection errors. */ }
+
 if (!await isFrontendOriginAllowed()) {
   console.error(`The backend at ${backendUrl} does not allow the Lumi UI origin on port ${frontendPort}. Restart the backend with LUMI_ALLOWED_ORIGINS=http://127.0.0.1:${frontendPort},http://localhost:${frontendPort}, or set LUMI_FRONTEND_PORT to an allowed port.`)
   backendProcess?.kill('SIGTERM')

@@ -22,6 +22,8 @@ import { CanvasWorkspace } from './features/canvas/CanvasWorkspace'
 import { GraphWorkspace } from './features/graph/GraphWorkspace'
 import { NoteEditor } from './features/notes/NoteEditor'
 import { SearchDialog } from './features/search/SearchDialog'
+import { AskDoubt } from './features/selection/AskDoubt'
+import { CoursesWorkspace } from './features/courses/CoursesWorkspace'
 import { ArtifactsLibrary } from './features/artifacts/ArtifactsLibrary'
 import { SettingsWorkspace } from './features/settings/SettingsWorkspace'
 import { CoachPanel } from './features/coach/CoachPanel'
@@ -46,6 +48,7 @@ type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'error'
 const navItems: Array<{ view: WorkspaceView; label: string; icon: typeof FileText }> = [
   { view: 'home', label: 'Home', icon: Home },
   { view: 'artifacts', label: 'Artifacts', icon: BookOpen },
+  { view: 'courses', label: 'Courses', icon: BookOpen },
   { view: 'canvas', label: 'Canvas', icon: PanelRightClose },
   { view: 'focus', label: 'Focus mode', icon: Timer },
   { view: 'settings', label: 'Settings', icon: Settings },
@@ -72,6 +75,7 @@ function App() {
   const [isNavigationOpen, setNavigationOpen] = useState(false)
   const [isCoachOpen, setCoachOpen] = useState(false)
   const [coachPresentation, setCoachPresentation] = useState<'main' | 'side'>('main')
+  const [doubtRequest, setDoubtRequest] = useState<{ id: number; prompt: string } | null>(null)
   const [recentChats, setRecentChats] = useState<RecentChat[]>(readRecentChats)
   const [coachSessionRequest, setCoachSessionRequest] = useState<{ sessionId: string; request: number } | null>(null)
   const [activeCoachSessionId, setActiveCoachSessionId] = useState<string | null>(() => {
@@ -423,8 +427,14 @@ function App() {
         </section>
       </main>
 
+      <AskDoubt onAsk={(text, context) => {
+        setCoachPresentation('side')
+        setCoachOpen(true)
+        setDoubtRequest((previous) => ({ id: (previous?.id ?? 0) + 1, prompt: `Please explain this passage clearly${context ? ` from “${context}”` : ''}, using a simple example when helpful:\n\n${text}` }))
+      }} />
+
       <aside className={`coach-panel ${isCoachOpen && coachPresentation === 'side' ? 'is-docked' : isCoachOpen ? 'is-main' : ''}`} aria-label="Coach Agent">
-        <CoachPanel isOpen={isCoachOpen} presentation={coachPresentation} onMoveToSide={() => setCoachPresentation('side')} onMoveToMain={() => setCoachPresentation('main')} onNewChat={() => setCoachSessionRequest(null)} onSessionChange={onCoachSessionChange} settings={preferences.data} note={view === 'notes' ? selectedNote : undefined} canvas={view === 'canvas' ? selectedCanvas : undefined} notes={workspace.data?.notes ?? []} openSessionId={coachSessionRequest?.sessionId} openSessionRequest={coachSessionRequest?.request} onOpenNote={(note) => { openWorkspaceNote(note.id); setCoachPresentation('side') }} onOpenCanvas={(canvas) => { openWorkspaceCanvas(canvas.id); setCoachPresentation('side') }} onStartFocus={(action) => {
+        <CoachPanel doubtRequest={doubtRequest} isOpen={isCoachOpen} presentation={coachPresentation} onMoveToSide={() => setCoachPresentation('side')} onMoveToMain={() => setCoachPresentation('main')} onNewChat={() => setCoachSessionRequest(null)} onSessionChange={onCoachSessionChange} settings={preferences.data} note={view === 'notes' ? selectedNote : undefined} canvas={view === 'canvas' ? selectedCanvas : undefined} notes={workspace.data?.notes ?? []} openSessionId={coachSessionRequest?.sessionId} openSessionRequest={coachSessionRequest?.request} onOpenNote={(note) => { openWorkspaceNote(note.id); setCoachPresentation('side') }} onOpenCanvas={(canvas) => { openWorkspaceCanvas(canvas.id); setCoachPresentation('side') }} onStartFocus={(action) => {
           const started = focus.start(action.minutes, action.label)
           if (started) {
             if (action.theme) focus.setTheme(action.theme)
@@ -458,6 +468,7 @@ function App() {
 
 function WorkspaceSurface({ view, settingsSection, note, notes, folders, canvases, preferences, fileId, artifactId, onOpenArtifact, onCloseArtifact, onOpenCanvas, onBackToCanvases, onSaveStatus, onDeleteNote, onCreateNote, onOpenNote, onOpenView, onOpenSettingsSection, onStudyWithAgent }: { view: WorkspaceView; settingsSection: import('./features/navigation/workspace-navigation').SettingsSection; note?: LumiNote; notes: LumiNote[]; folders: LumiFolder[]; canvases: import('./lib/lumi-api').LumiCanvas[]; preferences: LumiApplicationSettings; fileId: string | null; artifactId: string | null; onOpenArtifact: (id: string) => void; onCloseArtifact: () => void; onOpenCanvas: (id: string) => void; onBackToCanvases: () => void; onSaveStatus: (status: SaveStatus) => void; onDeleteNote: (noteId: string) => void; onCreateNote: () => void; onOpenNote: (id: string) => void; onOpenView: (view: WorkspaceView) => void; onOpenSettingsSection: (section: import('./features/navigation/workspace-navigation').SettingsSection) => void; onStudyWithAgent: () => void }) {
   if (view === 'home') return <HomeWorkspace notes={notes} folders={folders} canvases={canvases} recentLimit={Number(preferences.recentLimit ?? 12)} onOpenNote={onOpenNote} onOpenCanvas={onOpenCanvas} onCreateNote={onCreateNote} onOpenView={(target) => onOpenView(target)} onStudyWithAgent={onStudyWithAgent} />
+  if (view === 'courses') return <CoursesWorkspace onStudyWithAgent={onStudyWithAgent} />
   if (view === 'artifacts') return <ArtifactsLibrary preferences={preferences} artifactId={artifactId} notes={notes} onOpenArtifact={onOpenArtifact} onOpenCanvas={onOpenCanvas} onOpenNote={onOpenNote} onCloseArtifact={onCloseArtifact} />
   if (view === 'canvas') return <CanvasWorkspace notes={notes} selectedCanvasId={fileId} onOpenCanvas={onOpenCanvas} onBackToCanvases={onBackToCanvases} onOpenNote={onOpenNote} onCreateNote={onCreateNote} />
   if (view === 'graph') return <GraphWorkspace onOpenNote={onOpenNote} />

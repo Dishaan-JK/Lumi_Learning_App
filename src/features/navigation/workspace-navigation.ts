@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-export const workspaceViews = ['home', 'notes', 'artifacts', 'canvas', 'graph', 'focus', 'settings'] as const
+export const workspaceViews = ['home', 'notes', 'artifacts', 'courses', 'canvas', 'graph', 'focus', 'settings'] as const
 export type WorkspaceView = typeof workspaceViews[number]
 export type SettingsSection = 'general' | 'appearance' | 'ai' | 'learning' | 'workspace' | 'artifacts' | 'privacy' | 'storage' | 'diagnostics' | 'hardware'
 
@@ -18,6 +18,7 @@ const routePath: Record<WorkspaceView, string> = {
   home: '/home',
   notes: '/notes',
   artifacts: '/artifacts',
+  courses: '/courses',
   canvas: '/canvas',
   graph: '/graph',
   focus: '/focus',
@@ -70,7 +71,7 @@ function initialRoute(fallback: WorkspaceView): WorkspaceRoute {
     const saved = localStorage.getItem(LAST_ROUTE_KEY)
     if (saved) {
       const url = new URL(saved, window.location.origin)
-      if (url.origin === window.location.origin && /^\/(home|notes|artifacts|canvas|graph|focus|settings)$/.test(url.pathname)) {
+      if (url.origin === window.location.origin && /^\/(home|notes|artifacts|courses|canvas|graph|focus|settings)$/.test(url.pathname)) {
         return readRoute(fallback, url)
       }
     }

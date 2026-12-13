@@ -30,8 +30,10 @@ final class LearningRecord {
     final key = topic.trim().toLowerCase();
     if (key.isEmpty) return events;
     return events
-        .where((event) =>
-            (event['topic'] as String? ?? '').toLowerCase().contains(key))
+        .where(
+          (event) =>
+              (event['topic'] as String? ?? '').toLowerCase().contains(key),
+        )
         .toList();
   }
 
@@ -45,15 +47,18 @@ final class LearningRecord {
       final key = topic.trim().toLowerCase();
       final previous = latestByTopic[key];
       if (previous == null ||
-          DateTime.parse(event['recordedAt'] as String)
-              .isAfter(DateTime.parse(previous['recordedAt'] as String))) {
+          DateTime.parse(
+            event['recordedAt'] as String,
+          ).isAfter(DateTime.parse(previous['recordedAt'] as String))) {
         latestByTopic[key] = event;
       }
     }
     return latestByTopic.values
-        .where((event) => !DateTime.parse(event['reviewAt'] as String)
-            .toUtc()
-            .isAfter(current))
+        .where(
+          (event) => !DateTime.parse(
+            event['reviewAt'] as String,
+          ).toUtc().isAfter(current),
+        )
         .toList();
   }
 
@@ -70,8 +75,11 @@ final class LearningRecord {
     }
     final summaries = <Map<String, Object?>>[];
     for (final events in grouped.values) {
-      events.sort((a, b) => DateTime.parse(a['recordedAt'] as String)
-          .compareTo(DateTime.parse(b['recordedAt'] as String)));
+      events.sort(
+        (a, b) => DateTime.parse(
+          a['recordedAt'] as String,
+        ).compareTo(DateTime.parse(b['recordedAt'] as String)),
+      );
       final recent = events.reversed.take(5).toList().reversed.toList();
       final scores = recent
           .map((event) => event['score'])
@@ -80,7 +88,8 @@ final class LearningRecord {
           .toList();
       final olderScores = events
           .take(
-              events.length > recent.length ? events.length - recent.length : 0)
+            events.length > recent.length ? events.length - recent.length : 0,
+          )
           .map((event) => event['score'])
           .whereType<num>()
           .map((score) => score.toDouble())
@@ -90,8 +99,11 @@ final class LearningRecord {
         final misconception = (event['misconception'] as String? ?? '').trim();
         if (misconception.isNotEmpty) {
           final key = misconception.toLowerCase();
-          misconceptionCounts.update(key, (count) => count + 1,
-              ifAbsent: () => 1);
+          misconceptionCounts.update(
+            key,
+            (count) => count + 1,
+            ifAbsent: () => 1,
+          );
         }
       }
       double? average(List<double> values) {
@@ -104,23 +116,40 @@ final class LearningRecord {
       final trend = olderAverage == null || recentAverage == null
           ? 'insufficient scored history'
           : recentAverage - olderAverage >= .08
-              ? 'improving'
-              : olderAverage - recentAverage >= .08
-                  ? 'needs attention'
-                  : 'steady';
+          ? 'improving'
+          : olderAverage - recentAverage >= .08
+          ? 'needs attention'
+          : 'steady';
+      final recurringMisconceptions = misconceptionCounts.entries
+          .where((entry) => entry.value > 1)
+          .map((entry) => entry.key)
+          .toList();
+      final adaptiveGuidance = recurringMisconceptions.isNotEmpty
+          ? 'Address the recurring misconception with a contrasting worked example, then check it with one fresh question.'
+          : recentAverage == null
+          ? 'Treat this as limited evidence. Start with a short recall check and adapt after the student responds.'
+          : recentAverage < .55 || trend == 'needs attention'
+          ? 'Use smaller steps, one worked example, and a quick check before increasing challenge.'
+          : trend == 'improving'
+          ? 'Keep the approach that is working and raise challenge gradually with a varied transfer question.'
+          : 'Use spaced recall and varied examples at the current challenge level; check transfer before calling the topic secure.';
       summaries.add({
         'topic': events.last['topic'],
         'attempts': events.length,
         'scoredAttempts': scores.length + olderScores.length,
         'recentAverage': recentAverage,
+        'evidenceStrength': events.length < 3
+            ? 'limited'
+            : events.length < 6
+            ? 'developing'
+            : 'repeated',
         'trend': trend,
-        'recurringMisconceptions': misconceptionCounts.entries
-            .where((entry) => entry.value > 1)
-            .map((entry) => {
-                  'misconception': entry.key,
-                  'occurrences': entry.value,
-                })
-            .toList(),
+        'adaptiveGuidance': adaptiveGuidance,
+        'recurringMisconceptions': [
+          for (final entry in misconceptionCounts.entries)
+            if (entry.value > 1)
+              {'misconception': entry.key, 'occurrences': entry.value},
+        ],
         'nextReviewAt': events.last['reviewAt'],
       });
     }
@@ -147,36 +176,46 @@ final class LearningRecord {
     if (!const {'teacher', 'tester', 'reviewer'}.contains(agent) ||
         !const {'lesson', 'quiz', 'test', 'review'}.contains(kind)) {
       throw const FormatException(
-          'Learning evidence has an invalid agent or type.');
+        'Learning evidence has an invalid agent or type.',
+      );
     }
     if (score != null && (!score.isFinite || score < 0 || score > 1)) {
       throw const FormatException('Score must be between 0 and 1.');
     }
     final now = DateTime.now().toUtc();
     final topicKey = cleanTopic.toLowerCase();
-    final history = _events
-        .where((event) =>
-            (event['topic'] as String? ?? '').trim().toLowerCase() == topicKey)
-        .toList()
-      ..sort((a, b) => DateTime.parse(b['recordedAt'] as String)
-          .compareTo(DateTime.parse(a['recordedAt'] as String)));
+    final history =
+        _events
+            .where(
+              (event) =>
+                  (event['topic'] as String? ?? '').trim().toLowerCase() ==
+                  topicKey,
+            )
+            .toList()
+          ..sort(
+            (a, b) => DateTime.parse(
+              b['recordedAt'] as String,
+            ).compareTo(DateTime.parse(a['recordedAt'] as String)),
+          );
     final previousScore = history.isEmpty ? null : history.first['score'];
     final previousInterval = history.isEmpty
         ? null
         : DateTime.parse(history.first['reviewAt'] as String)
-            .difference(DateTime.parse(history.first['recordedAt'] as String))
-            .inDays;
-    final interval = reviewDays ??
+              .difference(DateTime.parse(history.first['recordedAt'] as String))
+              .inDays;
+    final interval =
+        reviewDays ??
         (misconception?.trim().isNotEmpty == true || score == null || score < .5
             ? 1
             : score < .8
-                ? 3
-                : previousScore is num && previousScore >= .8
-                    ? ((previousInterval ?? 7) * 2).clamp(7, 30)
-                    : 7);
+            ? 3
+            : previousScore is num && previousScore >= .8
+            ? ((previousInterval ?? 7) * 2).clamp(7, 30)
+            : 7);
     if (reviewDays != null && (reviewDays < 1 || reviewDays > 60)) {
       throw const FormatException(
-          'Review interval must be between 1 and 60 days.');
+        'Review interval must be between 1 and 60 days.',
+      );
     }
     final event = <String, Object?>{
       'id': now.microsecondsSinceEpoch.toRadixString(36),
@@ -188,8 +227,9 @@ final class LearningRecord {
       if (misconception?.trim().isNotEmpty == true)
         'misconception': misconception!.trim(),
       'recordedAt': now.toIso8601String(),
-      'reviewAt':
-          now.add(Duration(days: interval.clamp(1, 60))).toIso8601String(),
+      'reviewAt': now
+          .add(Duration(days: interval.clamp(1, 60)))
+          .toIso8601String(),
     };
     _events.add(event);
     if (_events.length > 2000) _events.removeRange(0, _events.length - 2000);

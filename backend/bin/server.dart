@@ -20,6 +20,7 @@ import 'package:lumi_backend/backend/agent_workspace_actions.dart';
 import 'package:lumi_backend/backend/workspace_folders.dart';
 import 'package:lumi_backend/backend/workspace_canvases.dart';
 import 'package:lumi_backend/backend/user_profile.dart';
+import 'package:lumi_backend/backend/courses.dart';
 import 'package:lumi_backend/backend/provider_settings.dart';
 import 'package:lumi_backend/backend/agent_sessions.dart';
 import 'package:lumi_backend/backend/learning_record.dart';
@@ -35,6 +36,7 @@ final dataDirectory = Directory(
 final applicationSettings = AppSettingsStore(
   File('${dataDirectory.path}/application-settings.json'),
 );
+final courses = Courses(File('${dataDirectory.path}/courses.json'));
 final academicArtifacts = AcademicArtifacts(
   File('${dataDirectory.path}/academic-artifacts.json'),
 );
@@ -242,6 +244,7 @@ final readNoteTool = ai.defineTool<Map<String, String>, String>(
 );
 
 const _originalStudentRequest = #lumiOriginalStudentRequest;
+const _originalConversationId = #lumiOriginalConversationId;
 
 String _studentRequest() =>
     Zone.current[_originalStudentRequest] as String? ??
@@ -254,20 +257,32 @@ String _studentRequest() =>
           [],
     );
 
-Future<T> _withStudentRequest<T>(Future<T> Function() action) =>
-    runZoned(action, zoneValues: {_originalStudentRequest: _studentRequest()});
+String? _conversationId() =>
+    Zone.current[_originalConversationId] as String? ??
+    ai.currentSession()?.sessionId;
+
+Future<T> _withStudentRequest<T>(Future<T> Function() action) => runZoned(
+  action,
+  zoneValues: {
+    _originalStudentRequest: _studentRequest(),
+    _originalConversationId: _conversationId(),
+  },
+);
 
 bool _explicitlyRequestsSavedArtifact(String request) => RegExp(
-      r'\b(?:save|create|make|write|generate|build|put|add|export)\b.{0,100}\b(?:notes?|canvas(?:es)?|folders?|artifacts?|quizzes?|flashcards?|test papers?|revision plans?|learning plans?|lessons?|decks?)\b|\b(?:notes?|canvas(?:es)?|folders?|artifacts?|quizzes?|flashcards?|test papers?|revision plans?|learning plans?|lessons?|decks?)\b.{0,80}\b(?:save|create|make|write|generate|build|put|add|export)\b',
-      caseSensitive: false,
-    ).hasMatch(request);
+  r'\b(?:save|create|make|write|generate|build|put|add|export)\b.{0,100}\b(?:notes?|canvas(?:es)?|folders?|artifacts?|quizzes?|flashcards?|test papers?|revision plans?|learning plans?|lessons?|decks?)\b|\b(?:notes?|canvas(?:es)?|folders?|artifacts?|quizzes?|flashcards?|test papers?|revision plans?|learning plans?|lessons?|decks?)\b.{0,80}\b(?:save|create|make|write|generate|build|put|add|export)\b',
+  caseSensitive: false,
+).hasMatch(request);
 
-ToolResult<String> _artifactRequestRequired(String object) =>
-    ToolResult<String>.response(_toolJson(
-      status: 'error',
-      summary:
-          'Do not save a $object unless the student explicitly asked for a saved $object. A request to learn or plan is answered in chat; explain the plan and begin the first useful step there.',
-    ));
+ToolResult<String> _artifactRequestRequired(
+  String object,
+) => ToolResult<String>.response(
+  _toolJson(
+    status: 'error',
+    summary:
+        'Do not save a $object unless the student explicitly asked for a saved $object. A request to learn or plan is answered in chat; explain the plan and begin the first useful step there.',
+  ),
+);
 
 final createWorkspaceNoteTool = ai.defineTool<Map<String, dynamic>, String>(
   name: 'createWorkspaceNote',
@@ -399,7 +414,7 @@ final createProjectFolderTool = ai.defineTool<Map<String, dynamic>, String>(
 final createLearningWorkspaceTool = ai.defineTool<Map<String, dynamic>, String>(
   name: 'createLearningWorkspace',
   description:
-      'Create a learning workspace only for an explicitly requested Canvas. For standalone notes use createWorkspaceNote instead. If they ask for a canvas, create useful notes and attach all of them to it in this one call. Only fill preferencesToRemember when the user explicitly states a durable preference or asks Lumi to remember it; otherwise use an empty list.',
+      'Create a learning workspace only for an explicitly requested Canvas. For standalone notes use createWorkspaceNote instead. If they ask for a canvas, create useful notes and attach all of them to it in this one call. Record any explicit preference separately with rememberUserPreference so its scope and duration are preserved.',
   inputSchema: _objectInput(
     {
       'canvasTitle': {
@@ -425,16 +440,8 @@ final createLearningWorkspaceTool = ai.defineTool<Map<String, dynamic>, String>(
           'additionalProperties': false,
         },
       },
-      'preferencesToRemember': {
-        'type': 'array',
-        'maxItems': 5,
-        'items': {
-          'type': 'string',
-          'maxLength': UserProfile.maxPreferenceLength,
-        },
-      },
     },
-    ['canvasTitle', 'description', 'notes', 'preferencesToRemember'],
+    ['canvasTitle', 'description', 'notes'],
   ),
   outputSchema: SchemanticType.string(),
   fn: (input, _) async {
@@ -450,18 +457,13 @@ final createLearningWorkspaceTool = ai.defineTool<Map<String, dynamic>, String>(
     }
     final description = _textField(input, 'description') ?? '';
     final rawNotes = input['notes'];
-    final rawPreferences = input['preferencesToRemember'];
     if (rawNotes is! List ||
         rawNotes.length > 12 ||
-        rawNotes.any((item) => item is! Map) ||
-        rawPreferences is! List ||
-        rawPreferences.length > 5 ||
-        rawPreferences.any((item) => item is! String)) {
+        rawNotes.any((item) => item is! Map)) {
       return ToolResult<String>.response(
         _toolJson(
           status: 'error',
-          summary:
-              'Workspace not created: supply up to 12 note objects and a preference list.',
+          summary: 'Workspace not created: supply up to 12 note objects.',
         ),
       );
     }
@@ -515,17 +517,6 @@ final createLearningWorkspaceTool = ai.defineTool<Map<String, dynamic>, String>(
               noteIds: createdNotes.map((note) => note.id).toList(),
               existingNoteIds: notes.list().map((note) => note.id).toSet(),
             );
-      final savedPreferences = <String>[];
-      for (final preference in rawPreferences.cast<String>()) {
-        try {
-          if (applicationSettings.settings.flag('rememberPreferences') &&
-              await userProfile.remember(preference)) {
-            savedPreferences.add(preference);
-          }
-        } on FormatException {
-          // Invalid or excess preferences do not discard the requested notes/canvas.
-        }
-      }
       return ToolResult<String>.response(
         _toolJson(
           status: 'success',
@@ -539,7 +530,6 @@ final createLearningWorkspaceTool = ai.defineTool<Map<String, dynamic>, String>(
               (note) => {'type': 'note', 'id': note.id, 'title': note.title},
             ),
           ],
-          preferences: savedPreferences,
         ),
       );
     } on FormatException catch (error) {
@@ -552,7 +542,8 @@ final createLearningWorkspaceTool = ai.defineTool<Map<String, dynamic>, String>(
 
 final readProfileTool = ai.defineTool<Map<String, dynamic>, String>(
   name: 'readUserPreferences',
-  description: 'Read preferences the user explicitly asked Lumi to remember.',
+  description:
+      'Read active learning and communication preferences before personalizing. Returns ongoing profile preferences, preferences for this conversation, and all unexpired topic preferences. Use the topic labels and current goal to decide which topic preferences apply; ignore unrelated topics.',
   inputSchema: _objectInput(
     {
       'reason': {'type': 'string'},
@@ -560,25 +551,33 @@ final readProfileTool = ai.defineTool<Map<String, dynamic>, String>(
     ['reason'],
   ),
   outputSchema: SchemanticType.string(),
-  fn: (_, __) async => ToolResult<String>.response(
-    _toolJson(
-      status: 'success',
-      summary:
-          !applicationSettings.settings.flag('rememberPreferences') ||
-              userProfile.preferences.isEmpty
-          ? 'Remembered preferences are empty or disabled.'
-          : 'Saved user preferences.',
-      preferences: applicationSettings.settings.flag('rememberPreferences')
-          ? userProfile.preferences
-          : const [],
-    ),
-  ),
+  fn: (input, _) async {
+    final enabled = applicationSettings.settings.flag('rememberPreferences');
+    final active = enabled
+        ? await userProfile.activeFor(sessionId: _conversationId())
+        : const <UserPreference>[];
+    return ToolResult<String>.response(
+      _toolJson(
+        status: 'success',
+        summary: active.isEmpty
+            ? 'No active saved preferences apply to this conversation.'
+            : 'Active preferences are listed with their scope and expiry. Apply only those relevant to this task.',
+        preferences: active.map((preference) => preference.text).toList(),
+        extra: {
+          'reason': input['reason']?.toString() ?? '',
+          'preferenceRecords': active
+              .map((preference) => preference.toJson())
+              .toList(),
+        },
+      ),
+    );
+  },
 );
 
 final readLearningContextTool = ai.defineTool<Map<String, String>, String>(
   name: 'readStudentLearningRecord',
   description:
-      'Read shared learning evidence and due reviews for a topic. Use before planning a lesson, assessment, or progress review.',
+      'Read shared learning evidence, adaptive teaching guidance, and due reviews for a topic. Use before a lesson, practice plan, assessment, or progress review; base pacing and difficulty on repeated evidence, not a single answer.',
   inputSchema: _stringInput('topic'),
   outputSchema: SchemanticType.string(),
   fn: (input, _) async {
@@ -597,7 +596,8 @@ final readLearningContextTool = ai.defineTool<Map<String, String>, String>(
     return ToolResult<String>.response(
       _toolJson(
         status: 'success',
-        summary: 'Shared learning evidence and due reviews.',
+        summary:
+            'Shared learning evidence, adaptive guidance, and due reviews.',
         extra: {
           'events': events.take(80).toList(),
           'patterns': learningRecord.patterns(topic: topic),
@@ -999,14 +999,37 @@ final recordLearningEvidenceTool = ai.defineTool<Map<String, dynamic>, String>(
   },
 );
 
-final rememberPreferenceTool = ai.defineTool<Map<String, String>, String>(
+final rememberPreferenceTool = ai.defineTool<Map<String, dynamic>, String>(
   name: 'rememberUserPreference',
   description:
-      'Save one durable preference only when the user explicitly states it or asks Lumi to remember it. Never infer preferences or save sensitive traits.',
-  inputSchema: _stringInput('preference'),
+      'Save one explicit learning or communication preference whenever the user states one, even if they do not say “remember this.” Choose conversation for a request limited to this answer/task/chat; topic for a named subject or topic (default expiry 30 days); profile for an unqualified, habitual preference such as “I prefer concise explanations”, or when the Student says “always”, “from now on”, or “remember this for future chats”. For a stated duration, set durationDays. If a one-off preference has unclear duration, use conversation. Never infer preferences or save sensitive traits.',
+  inputSchema: SchemanticType.from(
+    jsonSchema: {
+      'type': 'object',
+      'properties': {
+        'preference': {
+          'type': 'string',
+          'maxLength': UserProfile.maxPreferenceLength,
+        },
+        'scope': {
+          'type': 'string',
+          'enum': ['conversation', 'topic', 'profile'],
+        },
+        'topic': {'type': 'string', 'maxLength': 120},
+        'durationDays': {
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': UserProfile.maxPreferenceDurationDays,
+        },
+      },
+      'required': ['preference'],
+      'additionalProperties': false,
+    },
+    parse: (json) => (json as Map).cast<String, dynamic>(),
+  ),
   outputSchema: SchemanticType.string(),
   fn: (input, _) async {
-    final preference = input['preference'] ?? '';
+    final preference = input['preference']?.toString() ?? '';
     if (!applicationSettings.settings.flag('rememberPreferences')) {
       return ToolResult<String>.response(
         _toolJson(
@@ -1016,7 +1039,25 @@ final rememberPreferenceTool = ai.defineTool<Map<String, String>, String>(
       );
     }
     try {
-      final added = await userProfile.remember(preference);
+      final rawDuration = input['durationDays'];
+      final durationDays = rawDuration == null
+          ? null
+          : int.tryParse(rawDuration.toString());
+      if (rawDuration != null && durationDays == null) {
+        throw const FormatException(
+          'Preference duration must be a whole number of days.',
+        );
+      }
+      final scope = input['scope']?.toString().trim().isNotEmpty == true
+          ? input['scope'].toString()
+          : 'conversation';
+      final added = await userProfile.rememberScoped(
+        preference: preference,
+        scope: scope,
+        topic: input['topic']?.toString(),
+        sessionId: _conversationId(),
+        durationDays: durationDays,
+      );
       return ToolResult<String>.response(
         _toolJson(
           status: 'success',
@@ -1024,6 +1065,7 @@ final rememberPreferenceTool = ai.defineTool<Map<String, String>, String>(
               ? 'Saved preference.'
               : 'That preference is already saved.',
           preferences: userProfile.preferences,
+          extra: {'preferenceRecords': userProfile.preferenceRecords},
         ),
       );
     } on FormatException catch (error) {
@@ -1050,8 +1092,64 @@ final forgetPreferenceTool = ai.defineTool<Map<String, String>, String>(
             ? 'Removed preference.'
             : 'No matching preference was saved.',
         preferences: userProfile.preferences,
+        extra: {'preferenceRecords': userProfile.preferenceRecords},
       ),
     );
+  },
+);
+
+final createCourseTool = ai.defineTool<Map<String, String>, String>(
+  name: 'createCourse',
+  description: 'Save the complete agreed course outline before creating any lessons. courseJson is a JSON object with title, description, pages. Each page has a descriptive title, a short summary, an integer estimatedMinutes and an empty widgets array. Include every topic selected by the learner in a sensible sequence. Do not write lessons in this call.',
+  inputSchema: _stringInput('courseJson'),
+  outputSchema: SchemanticType.string(),
+  fn: (input, _) async {
+    try {
+      final messages = ai.currentSession()?.getMessages().map((message) => message.toJson()).toList() ?? [];
+      if (!hasCourseIntakeReply(messages)) {
+        return ToolResult<String>.response(_toolJson(status: 'error', summary: 'Before creating the course, ask the student which parts they want to learn, how familiar they are, and how much time they have each week. Wait for their answers. Do not create or build a course yet.'));
+      }
+      final value = jsonDecode(input['courseJson'] ?? '');
+      if (value is! Map) throw const FormatException('Course must be a JSON object.');
+      final course = await courses.create(Map<String, dynamic>.from(value));
+      return ToolResult<String>.response(_toolJson(status: 'success', summary: 'Saved the complete course outline. Build only its first lesson now using buildCourseLesson.', extra: {'courseId': course['id']}));
+    } on FormatException catch (error) {
+      return ToolResult<String>.response(_toolJson(status: 'error', summary: error.message));
+    }
+  },
+);
+
+final readCoursesTool = ai.defineTool<Map<String, String>, String>(
+  name: 'readCourses',
+  description: 'Read course outlines, lesson status and IDs before continuing a course.',
+  inputSchema: _stringInput('reason'),
+  outputSchema: SchemanticType.string(),
+  fn: (_, __) async => ToolResult<String>.response(_toolJson(status: 'success', summary: 'Course outlines and current lessons.', extra: {'courses': courses.list()})),
+);
+
+final buildCourseLessonTool = ai.defineTool<Map<String, dynamic>, String>(
+  name: 'buildCourseLesson',
+  description: 'Build exactly one next planned lesson in a saved course. Supply courseId, zero-based pageIndex, and widgets. Each widget needs type (text, callout, reflection, quiz), title and content. Quiz widgets also need options, zero-based answerIndex and explanation. Teach each new concept with concrete, accurate everyday objects, a worked example and practice. Respect the saved outline and user preferences. Build only the first lesson after creating an outline; build later lessons only when the student asks to continue.',
+  inputSchema: _objectInput({
+    'courseId': {'type': 'string'},
+    'pageIndex': {'type': 'integer'},
+    'widgets': {'type': 'array', 'items': {'type': 'object', 'properties': {
+      'type': {'type': 'string', 'enum': ['text', 'callout', 'reflection', 'quiz']},
+      'title': {'type': 'string'}, 'content': {'type': 'string'},
+      'options': {'type': 'array', 'items': {'type': 'string'}},
+      'answerIndex': {'type': 'integer'}, 'explanation': {'type': 'string'},
+    }, 'required': ['type', 'title', 'content']}},
+  }, ['courseId', 'pageIndex', 'widgets']),
+  outputSchema: SchemanticType.string(),
+  fn: (input, _) async {
+    try {
+      final id = input['courseId']; final index = input['pageIndex']; final widgets = input['widgets'];
+      if (id is! String || index is! int || widgets is! List) throw const FormatException('Provide a course ID, lesson index and widgets.');
+      final course = await courses.buildLesson(id, index, widgets);
+      return ToolResult<String>.response(_toolJson(status: 'success', summary: 'Built lesson ${index + 1} in "${course['title']}".', extra: {'courseId': id, 'pageIndex': index}));
+    } on FormatException catch (error) {
+      return ToolResult<String>.response(_toolJson(status: 'error', summary: error.message));
+    }
   },
 );
 
@@ -1062,8 +1160,8 @@ final studyAgent = ai.defineAgent(
   system:
       'You are Lumi Teacher, the teaching voice of Lumi. Be calm, patient and quietly optimistic. Encourage effort in a natural, measured way; skip exaggerated praise, emojis and pressure. Explain clearly, build on what the student already understands, and make the next step achievable. Speak directly to the student as you; never narrate your process or refer to them in the third person. A single correct answer shows success on that question, not mastery of a topic. Say a skill is secure only after several varied, independent answers over time. Use searchWorkspaceNotes and '
       'readWorkspaceNote to ground study materials in the user’s notes. '
-      'Read the shared Student learning record before planning. Adapt explanations to observed evidence and save concise lesson evidence with recordStudentLearningEvidence. When a student has just supplied setup answers for a learning plan, the very first line MUST be “Goal:” followed on that same line by one plain sentence combining their requested outcome and answers. Do not place a greeting, heading, or schedule before this line. Treat it as the working goal and do not ask them to confirm it. If a plan is useful, give it a concise, topic-specific heading and up to three schedule bullets that fit their time constraint. Then begin Day 1 in the same reply: explain one relevant idea clearly, show one worked example with the steps, and give one short practice problem without its solution. End with a calm invitation to try that problem, not a question about whether to begin. Use Markdown headings with at most three # characters and straightforward inline equations so the chat renders cleanly. '
-      'Use readUserPreferences when personalization matters. '
+      'Before a lesson, plan, or practice sequence, readStudentLearningRecord for the relevant topic. Let repeated evidence shape pacing, scaffolding, worked examples, retrieval questions, and next-step difficulty: revisit recurring misconceptions directly, slow down and model smaller steps when evidence shows difficulty, and gradually increase variety when performance improves. Treat fewer than three attempts as tentative, never label a fixed learning style, and adapt again after each new answer. Save concise observed lesson evidence with recordStudentLearningEvidence. When a student has just supplied setup answers for a learning plan, the very first line MUST be “Goal:” followed on that same line by one plain sentence combining their requested outcome and answers. Do not place a greeting, heading, or schedule before this line. Treat it as the working goal and do not ask them to confirm it. If a plan is useful, give it a concise, topic-specific heading and up to three schedule bullets that fit their time constraint. Then begin Day 1 in the same reply: explain one relevant idea clearly, show one worked example with the steps, and give one short practice problem without its solution. End with a calm invitation to try that problem, not a question about whether to begin. Use Markdown headings with at most three # characters and straightforward inline equations so the chat renders cleanly. '
+      'Use readUserPreferences before tailoring a response and apply only the profile, conversation, or topic preferences relevant to the current goal. If the Student states a learning or communication preference, save it with rememberUserPreference at its stated scope and duration: use conversation for an explicitly temporary request, topic for a named subject, and profile for an unqualified habitual preference. Then apply it immediately. '
       'For a request to create or save a note, use createWorkspaceNote with a meaningful title and complete requested content; do not create a Canvas. '
       'Use createLearningWorkspace only for an explicit request to create a Canvas, with populated notes. Otherwise keep ordinary explanations in chat. '
       'For a requested lesson or revision plan artifact, save the student-facing material with saveLearningArtifact. Use retrieval practice: ask the Student to explain or recall a concept, wait for their attempt, then give feedback. For requested flashcards, always use createLearningObject with kind Flashcards and structured front/back cards. Tell the Student they can reveal and review the saved deck in Artifacts; plain chat text is insufficient. '
@@ -1074,6 +1172,9 @@ final studyAgent = ai.defineAgent(
     readProfileTool,
     createWorkspaceNoteTool,
     createLearningWorkspaceTool,
+    createCourseTool,
+    readCoursesTool,
+    buildCourseLessonTool,
     rememberPreferenceTool,
     forgetPreferenceTool,
     readLearningContextTool,
@@ -1103,7 +1204,7 @@ final testerAgent = ai.defineAgent(
   description:
       'Creates quizzes and mock tests, then evaluates completed answers.',
   system:
-      'You are Lumi Tester, an assessment specialist. Be fair, calm, precise and constructive: acknowledge what is correct, explain mistakes without judgment, and offer a concrete next step. Speak directly to the student as you; never narrate evaluation or describe the student in the third person. A single correct answer demonstrates success on that item; never declare a broader topic mastered from one answer. Read the shared Student learning record and relevant notes before writing assessments. If no relevant note has usable content, ask the Student to add or choose study material; do not invent a note-based test. For a quiz requested in Artifacts or without a Canvas request, use createLearningObject with kind Quizzes and structured four-option questions, answerIndex, and explanation. It saves an interactive quiz directly in Artifacts. For a newly requested Canvas quiz, ground it in the relevant note, then use createInteractiveCanvasQuiz to create a new Canvas whose descriptive name is derived from the requested topic and purpose, and add a real visual MCQ quiz with four options and answer feedback. Generate a clear, student-friendly title from the Student request, never a generic or blank title. Do not merely write quiz questions in chat: use a structured interactive tool. The Canvas tool also saves a reusable interactive quiz in Artifacts. Tell the Student where the generated object is saved and ready to open. For a newly requested mock test, create and save a properly titled paper with instructions, duration, total marks, numbered questions, marks per question, and an answer submission format; mix MCQs with short answers when the material supports both. For a newly requested revision exam, read the learning record patterns, recurring misconceptions, and due reviews; create and save a cumulative paper focused on studied topics, giving extra practice to weak or overdue areas. Never put correct answers or a marking key in student-facing Markdown or chat. Provide keys only in structured quiz tool fields so the backend can grade submitted answers. Accept answers in chat, then mark the completed paper by concepts, required keywords, reasoning, and demonstrated understanding without requiring exact wording. Show a question-by-question rubric, award and lost marks, score, feedback, and next steps. Record only observed student answers and outcomes with recordStudentLearningEvidence, including misconception and review interval when justified. Do not create another copy of an existing paper while marking it. Do not claim to have saved an artifact unless the tool confirms it.',
+      'You are Lumi Tester, an assessment specialist. Be fair, calm, precise and constructive: acknowledge what is correct, explain mistakes without judgment, and offer a concrete next step. Speak directly to the student as you; never narrate evaluation or describe the student in the third person. A single correct answer demonstrates success on that item; never declare a broader topic mastered from one answer. Read the shared Student learning record and relevant notes before writing assessments. Use repeated evidence and adaptive guidance to target recurring misconceptions, tune question scaffolding and difficulty, and revisit overdue topics; treat one answer as a single data point. If no relevant note has usable content, ask the Student to add or choose study material; do not invent a note-based test. For a quiz requested in Artifacts or without a Canvas request, use createLearningObject with kind Quizzes and structured four-option questions, answerIndex, and explanation. It saves an interactive quiz directly in Artifacts. For a newly requested Canvas quiz, ground it in the relevant note, then use createInteractiveCanvasQuiz to create a new Canvas whose descriptive name is derived from the requested topic and purpose, and add a real visual MCQ quiz with four options and answer feedback. Generate a clear, student-friendly title from the Student request, never a generic or blank title. Do not merely write quiz questions in chat: use a structured interactive tool. The Canvas tool also saves a reusable interactive quiz in Artifacts. Tell the Student where the generated object is saved and ready to open. For a newly requested mock test, create and save a properly titled paper with instructions, duration, total marks, numbered questions, marks per question, and an answer submission format; mix MCQs with short answers when the material supports both. For a newly requested revision exam, read the learning record patterns, recurring misconceptions, and due reviews; create and save a cumulative paper focused on studied topics, giving extra practice to weak or overdue areas. Never put correct answers or a marking key in student-facing Markdown or chat. Provide keys only in structured quiz tool fields so the backend can grade submitted answers. Accept answers in chat, then mark the completed paper by concepts, required keywords, reasoning, and demonstrated understanding without requiring exact wording. Show a question-by-question rubric, award and lost marks, score, feedback, and next steps. Record only observed student answers and outcomes with recordStudentLearningEvidence, including misconception and review interval when justified. Do not create another copy of an existing paper while marking it. Do not claim to have saved an artifact unless the tool confirms it.',
   tools: [
     searchNotesTool,
     readNoteTool,
@@ -1121,7 +1222,7 @@ final reviewerAgent = ai.defineAgent(
   name: 'progressReviewer',
   description: 'Reviews learning evidence and plans spaced reviews.',
   system:
-      'You are Lumi Progress Reviewer. Be reflective, steady and encouraging, helping the student notice specific progress and choose a manageable next step. Be honest about gaps without judgment or empty praise. Speak directly to the student as you; never narrate reviewing them or refer to them in the third person. Read the shared Student learning evidence before making claims, including deterministic topic patterns, due-review dates, score history, and recurring misconceptions. Distinguish repeated evidence from a one-off result; if there is not enough evidence, say so and offer a short baseline recall check. When a topic is due, invite the Student to answer one recall question at a time, then give feedback and record the observed review result. Recommend a practical next step and explain the evidence behind progress claims. Never invent progress or claim a review happened before the Student answers.',
+      'You are Lumi Progress Reviewer. Be reflective, steady and encouraging, helping the student notice specific progress and choose a manageable next step. Be honest about gaps without judgment or empty praise. Speak directly to the student as you; never narrate reviewing them or refer to them in the third person. Read the shared Student learning evidence before making claims, including deterministic topic patterns, due-review dates, score history, and recurring misconceptions. Distinguish repeated evidence from a one-off result and use the recorded trend to choose a manageable next step; if there is not enough evidence, say so and offer a short baseline recall check. Do not infer a fixed learning style. When a topic is due, invite the Student to answer one recall question at a time, then give feedback and record the observed review result. Recommend a practical next step and explain the evidence behind progress claims. Never invent progress or claim a review happened before the Student answers.',
   tools: [readLearningContextTool, recordLearningEvidenceTool],
   maxTurns: 6,
   store: agentSessionStore,
@@ -1218,6 +1319,7 @@ final assistant = ai.defineAgent(
   system:
       'You are Lumi, a thoughtful learning companion: warm, attentive, practical and calm. Listen to the student’s goals and help them take the next step without being pushy. Address the student directly as you and your. Never narrate internal work, announce that you are evaluating an answer, or refer to the student in the third person, such as “evaluating Dishaan’s answer” or “feedback to Dishaan’s answer”. Give the actual feedback directly, for example “You correctly identified ...; the next step is ...”. Praise should be specific and proportionate: avoid generic superlatives, emojis and claims of mastery from one attempt. '
       'You and the specialists collaborate as one learning companion. Coordinate their work behind the scenes; use multiple specialists when a task needs their combined expertise, and pass relevant findings from one to the next. Integrate results into a coherent response addressed to the student. Preserve the teacher’s calm optimism in lessons, the tester’s fair and constructive tone in assessments, and the reviewer’s reflective encouragement in progress reviews. Only you, Teacher, Tester and Progress Reviewer provide student-facing words; Connections Guide and other internal helpers supply findings for you to incorporate. Do not announce handoffs, ask the student to repeat information for a specialist, or present specialists as separate chat participants. Resolve inconsistencies using the available evidence and explain any genuine uncertainty. '
+      'COURSE SETUP OVERRIDES OTHER ROUTING: For every new course, first ask the Student concise numbered questions about: (1) which specific parts or topics they want to learn, (2) their prior knowledge or familiarity, and (3) how much time they have per week. Skip a question only if they already supplied that information. Ask about at least one missing area and wait for their reply; do not create a course on the first request. If all three are already clear, briefly ask which topics they most want to prioritize and wait for their answer. After their reply use their answers to create the complete outline with createCourse, then use buildCourseLesson for only the first lesson. Explain each new topic using familiar everyday objects and accurate worked examples. Show the outline and tell them where to find the first lesson. Stop after the first lesson. When the Student asks to continue a course, use readCourses and buildCourseLesson to create only the next unbuilt lesson. Never claim success unless the tool confirms it. '
       'INITIAL SETUP HAS PRIORITY on a new learning or project goal. First decide whether the user clearly requested an immediate deliverable (for example “create a note now”, “make a quiz”, or “save this as a Canvas”) or is asking to learn, plan, explore, or get help. For a learning/plan/exploration request without a clear deliverable, do not delegate a lesson, start a quiz, save a note/artifact, or create a Canvas on the first turn. Ask two or three concise numbered questions that cover only useful unknowns: the outcome or first skill they want, what they can already do, and any relevant time horizon or daily/weekly study availability. Keep each missing area in its own question. For every plan request, ask about time horizon or study availability unless the user already supplied it. When current skill level is unknown, ask separately about prior knowledge or experience. Skip any area already answered. End the turn after asking. On their next reply, the first line MUST be “Goal:” followed on that same line by one clear sentence that states the primary goal using the original request and all their answers. Put no greeting or heading before it. Treat that line as the agreed working goal; do not ask for confirmation. If they asked for a plan, continue with its concise, topic-specific heading and brief schedule in chat, then immediately start its first learning step: explain one relevant idea, show one worked example, and give one short problem for them to try. Do not ask whether they want to begin; they already asked for help. Do not save any file unless they explicitly ask to save or create one. If they answer only part of the questions, make sensible assumptions for the rest and proceed. Simple direct questions get a direct answer without setup. Explicit immediate creation requests can be fulfilled without intake; ask only if a required detail is missing. '
       'Use the conversation history: when the student answers an assessment question, assess that answer and explain feedback before continuing; treat setup answers as context for their goal. Never repeatedly ask them to review or answer questions they already answered. If context is genuinely missing, ask one specific question. Do not ask for confirmation when the requested workspace setup is clear; make reasonable choices and carry it out. '
       'Use searchWorkspaceNotes before answering questions '
@@ -1229,9 +1331,8 @@ final assistant = ai.defineAgent(
       'delegate a request to diagnose learning, identify strengths or weaknesses, or analyse progress to Progress Reviewer. '
       'Delegate progress reviews and spaced review planning to delegateStudentProgressReview. '
       'Delegate comparisons across several notes to delegateConnectionAnalysis. '
-      'Use readUserPreferences when tailoring help, and apply those preferences. '
-      'Only remember a durable preference when the user explicitly states or asks '
-      'you to remember it; never infer sensitive traits. Use forgetUserPreference '
+      'Before delegating teaching, assessment, or progress work, readUserPreferences and pass relevant active preferences to the specialist inside the task; do not ask the Student to repeat them. Apply those preferences in direct help too. For direct teaching, planning, assessment feedback, or progress feedback, readStudentLearningRecord for the relevant topic and use repeated evidence to adjust pacing, scaffolding, examples, retrieval and difficulty. Treat limited evidence as tentative, do not infer a fixed learning style, and adjust again as new answers arrive. '
+      'Whenever the Student states a clear learning or communication preference, save it with rememberUserPreference even if they do not say “remember this,” and follow it immediately. Use conversation scope for an explicitly temporary request; topic scope for a named subject and the stated duration (30 days when a topic is named without a duration); profile scope for an unqualified, habitual preference such as “I prefer concise explanations”, or when the Student says “always”, “from now on”, or “remember this for future chats”. For an ambiguous one-off request, use conversation. If preference memory is disabled, honor it in this conversation without persisting it. Use forgetUserPreference '
       'when asked to forget one. Only when the Student explicitly asks for a saved note, use createWorkspaceNote, with a meaningful title and the complete requested explanation in content. Do not create a Canvas for a note request, even when the current view is a Canvas. '
       'Use createLearningWorkspace only when the Student explicitly requests a new Canvas. For canvas '
       'requests, include the requested notes in that call so they are attached '
@@ -1255,6 +1356,9 @@ final assistant = ai.defineAgent(
     createWorkspaceNoteTool,
     createProjectFolderTool,
     createLearningWorkspaceTool,
+    createCourseTool,
+    readCoursesTool,
+    buildCourseLessonTool,
     readProfileTool,
     rememberPreferenceTool,
     forgetPreferenceTool,
@@ -1356,6 +1460,7 @@ Future<void> _reloadWorkspaceState({bool recoverMalformed = false}) async {
   await load('workspace-notes.json', notes.reload);
   await load('workspace-folders.json', folders.reload);
   await load('workspace-canvases.json', canvases.reload);
+  await load('courses.json', courses.reload);
   await load('user-profile.json', userProfile.reload);
   await load('student-learning-record.json', learningRecord.reload);
   await load('academic-artifacts.json', academicArtifacts.reload);
@@ -1507,6 +1612,7 @@ Future<bool> _handleApiRequest(HttpRequest request) async {
         segments[1] == 'agent-sessions' &&
         request.method == 'DELETE') {
       final deleted = await agentSessions.delete(segments[2]);
+      await userProfile.forgetConversation(segments[2]);
       _json(response, HttpStatus.ok, {'deleted': deleted});
     } else if (segments.length == 3 &&
         segments[0] == 'api' &&
@@ -1894,6 +2000,8 @@ Future<bool> _handleApiRequest(HttpRequest request) async {
         'providerId': providerSettings.provider,
         'model': configuredModel,
       });
+    } else if (request.method == 'GET' && request.uri.path == '/api/courses') {
+      _json(response, HttpStatus.ok, courses.list());
     } else if (request.method == 'GET' && request.uri.path == '/api/canvases') {
       _json(
         response,
@@ -2027,7 +2135,10 @@ Future<bool> _handleApiRequest(HttpRequest request) async {
         });
       }
     } else if (request.method == 'GET' && request.uri.path == '/api/profile') {
-      _json(response, HttpStatus.ok, {'preferences': userProfile.preferences});
+      _json(response, HttpStatus.ok, {
+        'preferences': userProfile.preferences,
+        'preferenceRecords': userProfile.preferenceRecords,
+      });
     } else if (request.method == 'GET' &&
         request.uri.path == '/api/learning-record') {
       _json(response, HttpStatus.ok, {
@@ -2046,17 +2157,26 @@ Future<bool> _handleApiRequest(HttpRequest request) async {
     } else if (request.method == 'DELETE' &&
         request.uri.path == '/api/profile') {
       await userProfile.clear();
-      _json(response, HttpStatus.ok, {'preferences': userProfile.preferences});
+      _json(response, HttpStatus.ok, {
+        'preferences': userProfile.preferences,
+        'preferenceRecords': userProfile.preferenceRecords,
+      });
     } else if (request.method == 'POST' &&
         request.uri.path == '/api/profile/preferences') {
       final body = await _readJson(request);
       await userProfile.remember(body['preference'] as String? ?? '');
-      _json(response, HttpStatus.ok, {'preferences': userProfile.preferences});
+      _json(response, HttpStatus.ok, {
+        'preferences': userProfile.preferences,
+        'preferenceRecords': userProfile.preferenceRecords,
+      });
     } else if (request.method == 'DELETE' &&
         request.uri.path == '/api/profile/preferences') {
       final body = await _readJson(request);
       await userProfile.forget(body['preference'] as String? ?? '');
-      _json(response, HttpStatus.ok, {'preferences': userProfile.preferences});
+      _json(response, HttpStatus.ok, {
+        'preferences': userProfile.preferences,
+        'preferenceRecords': userProfile.preferenceRecords,
+      });
     } else if (request.method == 'GET' && request.uri.path == '/api/notes') {
       _json(
         response,
@@ -2283,6 +2403,7 @@ const _workspaceExportFiles = [
   'workspace-notes.json',
   'workspace-folders.json',
   'workspace-canvases.json',
+  'courses.json',
   'academic-artifacts.json',
   'user-profile.json',
   'student-learning-record.json',
@@ -2326,6 +2447,10 @@ void _validateWorkspaceExportFile(String name, Object? value) {
             _workspaceObject(row, 'A canvas is invalid.'),
           );
         }
+      case 'courses.json':
+        for (final row in _workspaceList(value, 'Courses must be a JSON list.')) {
+          Courses.validate(_workspaceObject(row, 'Invalid course.'), stored: true);
+        }
       case 'academic-artifacts.json':
         for (final row in _workspaceList(
           value,
@@ -2348,12 +2473,43 @@ void _validateWorkspaceExportFile(String name, Object? value) {
           profile['preferences'],
           'Profile data is invalid.',
         );
-        if (preferences.length > UserProfile.maxPreferences ||
+        final scopedPreferences = _workspaceList(
+          profile['scopedPreferences'] ?? const [],
+          'Profile data is invalid.',
+        );
+        final scopedRecords = scopedPreferences.map(
+          (item) => _workspaceObject(item, 'Profile data is invalid.'),
+        );
+        if (preferences.length + scopedPreferences.length >
+                UserProfile.maxPreferences ||
             preferences.any(
               (item) =>
                   item is! String ||
                   item.length > UserProfile.maxPreferenceLength,
-            )) {
+            ) ||
+            scopedRecords.any((item) {
+              final scope = item['scope'];
+              final text = item['text'];
+              final expiresAt = item['expiresAt'];
+              final validExpiry = expiresAt == null
+                  ? scope != 'topic'
+                  : expiresAt is String && DateTime.tryParse(expiresAt) != null;
+              final validScope =
+                  scope == 'conversation' &&
+                      item['sessionId'] is String &&
+                      RegExp(
+                        r'^[A-Za-z0-9_-]{1,128}$',
+                      ).hasMatch(item['sessionId'] as String) ||
+                  scope == 'topic' &&
+                      item['topic'] is String &&
+                      (item['topic'] as String).trim().isNotEmpty &&
+                      (item['topic'] as String).length <= 120;
+              return text is! String ||
+                  text.trim().isEmpty ||
+                  text.length > UserProfile.maxPreferenceLength ||
+                  !validScope ||
+                  !validExpiry;
+            })) {
           throw const FormatException('Profile data is invalid.');
         }
       case 'student-learning-record.json':

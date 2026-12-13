@@ -37,4 +37,16 @@ describe('Coach transcript boundary', () => {
     expect(body.data.message.metadata).toEqual({ lumi: { version: 1, studentPrompt: 'Create a note' } })
     expect(partial).toHaveBeenCalledWith('Saved.')
   })
+  it('surfaces a failed final result even when the HTTP stream succeeds', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify({ result: { finishReason: 'failed', error: { status: 'UNAVAILABLE', message: 'The model is experiencing high demand. Please try again later.' } } })}\n\n`)))
+    await expect(streamAgentMessage('/api/assistant', null, 'Hello', vi.fn())).rejects.toThrow('The model is experiencing high demand. Please try again later.')
+  })
+  it('uses a final model message when no text was streamed', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify({ result: { sessionId: 's2', message: { role: 'model', content: [{ text: 'Here is your lesson.' }] } } })}\n\n`)))
+    expect(await streamAgentMessage('/api/assistant', null, 'Hello', vi.fn())).toEqual({ sessionId: 's2', text: 'Here is your lesson.' })
+  })
+  it('reports an empty result as a failure', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify({ result: { sessionId: 's3' } })}\n\n`)))
+    await expect(streamAgentMessage('/api/assistant', null, 'Hello', vi.fn())).rejects.toThrow('did not receive a response')
+  })
 })

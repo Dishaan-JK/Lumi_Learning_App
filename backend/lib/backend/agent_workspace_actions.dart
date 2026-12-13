@@ -1,5 +1,33 @@
 import 'workspace_notes.dart';
 
+/// A course outline can be saved only after Lumi has asked intake questions
+/// and the student has replied. Tool exchanges do not count as conversation.
+bool hasCourseIntakeReply(List<Map<String, dynamic>> messages) {
+  var requested = false;
+  var asked = false;
+  for (final message in messages) {
+    final parts = message['content'];
+    if (parts is! List || parts.any((part) => part is Map &&
+        (part.containsKey('toolRequest') || part.containsKey('toolResponse')))) {
+      continue;
+    }
+    final text = parts.whereType<Map>().map((part) => part['text'])
+        .whereType<String>().join(' ');
+    if (message['role'] == 'user') {
+      final request = studentRequestFromMessages([message]).trim();
+      if (asked && request.isNotEmpty) return true;
+      if (RegExp(r'\bcourses?\b', caseSensitive: false).hasMatch(request)) {
+        requested = true;
+      }
+    } else if (requested && (message['role'] == 'model' || message['role'] == 'assistant') &&
+        text.contains('?') &&
+        RegExp(r'\b(course|learn|topics?|subjects?|parts?|familiar|experience|knowledge|time|hours?|week)\b', caseSensitive: false).hasMatch(text)) {
+      asked = true;
+    }
+  }
+  return false;
+}
+
 /// Recover the student's request without treating attached context as intent.
 String studentRequestFromMessages(List<Map<String, dynamic>> messages) {
   for (final message in messages.reversed) {
