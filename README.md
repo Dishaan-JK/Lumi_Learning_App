@@ -233,7 +233,7 @@ npm run bundle:single
 The build output is named `release/lumi-<os>-<arch>`. The build is native to
 the current OS and architecture. GitHub Actions builds all supported release
 targets on their matching runners. For front-end-only development, use
-`npm run dev` with a Lumi backend already running at `http://127.0.0.1:8080`.
+`npm run dev` starts both Vite and the Lumi backend at `http://127.0.0.1:8080`. Use `npm run dev:ui` only when the backend is already running separately.
 
 ## Developer checks
 

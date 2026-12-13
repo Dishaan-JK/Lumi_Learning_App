@@ -25,27 +25,30 @@ final class AcademicArtifacts {
     await load();
   }
 
-  List<Map<String, Object?>> list() => _items.values
-      .map((item) => Map<String, Object?>.unmodifiable(item))
-      .toList()
-    ..sort((a, b) =>
-        (b['updatedAt'] as String).compareTo(a['updatedAt'] as String));
+  List<Map<String, Object?>> list() =>
+      _items.values
+          .map((item) => Map<String, Object?>.unmodifiable(item))
+          .toList()
+        ..sort(
+          (a, b) =>
+              (b['updatedAt'] as String).compareTo(a['updatedAt'] as String),
+        );
 
   /// Question keys stay on the server until the student submits an attempt.
   List<Map<String, Object?>> publicList() => list().map((item) {
-        final copy = Map<String, Object?>.from(item);
-        final object = copy['learningObject'];
-        if (object is Map && object['type'] == 'quiz') {
-          copy['learningObject'] = {
-            'type': 'quiz',
-            'questions': [
-              for (final question in object['questions'] as List)
-                {'prompt': question['prompt'], 'options': question['options']}
-            ],
-          };
-        }
-        return copy;
-      }).toList();
+    final copy = Map<String, Object?>.from(item);
+    final object = copy['learningObject'];
+    if (object is Map && object['type'] == 'quiz') {
+      copy['learningObject'] = {
+        'type': 'quiz',
+        'questions': [
+          for (final question in object['questions'] as List)
+            {'prompt': question['prompt'], 'options': question['options']},
+        ],
+      };
+    }
+    return copy;
+  }).toList();
 
   Future<Map<String, Object?>> submitQuiz(String id, Object? answers) async {
     final item = _items[id];
@@ -58,7 +61,8 @@ final class AcademicArtifacts {
         answers.length != questions.length ||
         answers.any((a) => a is! int || a < 0 || a > 3)) {
       throw const FormatException(
-          'Answer every question with one of its four options.');
+        'Answer every question with one of its four options.',
+      );
     }
     final feedback = [
       for (var i = 0; i < questions.length; i++)
@@ -66,7 +70,7 @@ final class AcademicArtifacts {
           'correct': answers[i] == questions[i]['answerIndex'],
           'answerIndex': questions[i]['answerIndex'],
           'explanation': questions[i]['explanation'],
-        }
+        },
     ];
     return {
       'score': feedback.where((q) => q['correct'] == true).length,
@@ -98,14 +102,18 @@ final class AcademicArtifacts {
         cleanContent.isEmpty ||
         cleanContent.length > 30000) {
       throw const FormatException(
-          'Choose a supported learning artifact and provide a title and content within the length limits.');
+        'Choose a supported learning artifact and provide a title and content within the length limits.',
+      );
     }
     final object = learningObject == null
         ? null
         : validateLearningObject(kind, learningObject);
     final now = DateTime.now().toUtc();
-    final digest = sha256.convert(utf8.encode(
-        '$kind:$cleanTitle:${now.microsecondsSinceEpoch}:$cleanContent'));
+    final digest = sha256.convert(
+      utf8.encode(
+        '$kind:$cleanTitle:${now.microsecondsSinceEpoch}:$cleanContent',
+      ),
+    );
     final item = <String, Object?>{
       'id': 'generated:$digest',
       'kind': kind,
@@ -121,11 +129,14 @@ final class AcademicArtifacts {
   }
 
   static Map<String, Object?> validateLearningObject(
-      String kind, Map<String, Object?> object) {
+    String kind,
+    Map<String, Object?> object,
+  ) {
     String text(Object? value, int limit) {
       if (value is! String || value.trim().isEmpty || value.length > limit) {
         throw const FormatException(
-            'Learning object text is empty or too long.');
+          'Learning object text is empty or too long.',
+        );
       }
       return value.trim();
     }
@@ -149,14 +160,15 @@ final class AcademicArtifacts {
                 'prompt': text(question['prompt'], 500),
                 'options': [
                   for (final option in question['options'] as List)
-                    text(option, 200)
+                    text(option, 200),
                 ],
                 'answerIndex': question['answerIndex'],
                 'explanation': text(question['explanation'], 2000),
               }
             else
               throw const FormatException(
-                  'Each quiz question needs four options, an answer index, and feedback.')
+                'Each quiz question needs four options, an answer index, and feedback.',
+              ),
         ],
       };
     }
@@ -172,16 +184,18 @@ final class AcademicArtifacts {
             if (card is Map)
               {
                 'front': text(card['front'], 2000),
-                'back': text(card['back'], 4000)
+                'back': text(card['back'], 4000),
               }
             else
               throw const FormatException(
-                  'Each flashcard needs a front and back.')
+                'Each flashcard needs a front and back.',
+              ),
         ],
       };
     }
     throw const FormatException(
-        'Learning object type does not match its artifact kind.');
+      'Learning object type does not match its artifact kind.',
+    );
   }
 
   Future<void> collect(Iterable<Map<String, Object?>> items) {
@@ -198,8 +212,10 @@ final class AcademicArtifacts {
       if (!changed) return;
       await file.parent.create(recursive: true);
       final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(jsonEncode(next.values.toList()),
-          flush: true);
+      await temporary.writeAsString(
+        jsonEncode(next.values.toList()),
+        flush: true,
+      );
       await temporary.rename(file.path);
       _items
         ..clear()
@@ -241,13 +257,29 @@ final class AcademicArtifacts {
           parts.whereType<Map>().any((p) => p.containsKey('toolRequest'))) {
         continue;
       }
+      if (_isIntakeReply(text)) continue;
       final kind = _kind(prompt, text);
-      final heading = text
-          .split('\n')
-          .map((s) => s.replaceFirst(RegExp(r'^#+\s*'), '').trim())
-          .firstWhere((s) => s.isNotEmpty, orElse: () => 'Learning material');
-      final title =
-          heading.length > 100 ? '${heading.substring(0, 97)}…' : heading;
+      final lines = text.split('\n').map((line) => line.trim()).toList();
+      final markedHeading = lines.firstWhere(
+        (line) =>
+            RegExp(r'^#{1,6}\s+\S').hasMatch(line) ||
+            RegExp(r'^\*\*[^*].+\*\*$').hasMatch(line),
+        orElse: () => '',
+      );
+      final heading =
+          (markedHeading.isEmpty
+                  ? lines.firstWhere(
+                      (line) => line.isNotEmpty,
+                      orElse: () => 'Learning material',
+                    )
+                  : markedHeading
+                        .replaceFirst(RegExp(r'^#{1,6}\s*'), '')
+                        .replaceFirst(RegExp(r'^\*\*'), '')
+                        .replaceFirst(RegExp(r'\*\*$'), ''))
+              .trim();
+      final title = heading.length > 100
+          ? '${heading.substring(0, 97)}…'
+          : heading;
       final digest = sha256.convert(utf8.encode('$session:$i:$text'));
       items.add({
         'id': 'response:$digest',
@@ -278,13 +310,23 @@ final class AcademicArtifacts {
   }
 
   static String _kind(String prompt, String text) {
-    final request = prompt.toLowerCase();
+    final hasPlanHeading = RegExp(
+      r'^\s*(?:#{1,6}\s+|\*\*)[^\n]{0,120}\b(plan|schedule|roadmap)\b',
+      multiLine: true,
+      caseSensitive: false,
+    ).hasMatch(text);
+    if (hasPlanHeading) return 'Revision plans';
+
+    final request = '$prompt\n$text'.toLowerCase();
     for (final (pattern, kind) in [
       (r'revision\s+(exam|test|paper)', 'Revision exams'),
       (r'flash\s*cards?', 'Flashcards'),
       (r'\b(mock|test|exam|paper)\b', 'Test papers'),
       (r'quiz', 'Quizzes'),
-      (r'revision|study plan', 'Revision plans'),
+      (
+        r'\b(revision|study|learning)\s+plan\b|\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[-\s]?weeks?\b.{0,60}\bplan\b',
+        'Revision plans',
+      ),
       (r'review|progress', 'Reviews'),
       (r'lesson|teach', 'Lessons'),
     ]) {
@@ -295,18 +337,33 @@ final class AcademicArtifacts {
     }
     return 'Explanations';
   }
+
+  static bool _isIntakeReply(String text) {
+    final numberedQuestions = RegExp(
+      r'^\s*\d+[.)]\s+.+\?\s*$',
+      multiLine: true,
+    ).allMatches(text).length;
+    final hasContentHeading = RegExp(
+      r'^\s*(?:#{1,6}\s+\S|\*\*[^*].+\*\*\s*$)',
+      multiLine: true,
+    ).hasMatch(text);
+    return numberedQuestions >= 2 && !hasContentHeading;
+  }
 }
 
 /// Archive at the backend's session persistence boundary, including turns
 /// completed after the browser closes or navigates away.
 class ArchivingSessionStore extends FileSessionStore {
   ArchivingSessionStore(super.path, this.artifacts)
-      : super(maxPersistedChainLength: 160);
+    : super(maxPersistedChainLength: 160);
   final AcademicArtifacts artifacts;
 
   @override
-  Future<String?> saveSnapshot(String? snapshotId, SnapshotMutator mutator,
-      {Map<String, dynamic>? context}) async {
+  Future<String?> saveSnapshot(
+    String? snapshotId,
+    SnapshotMutator mutator, {
+    Map<String, dynamic>? context,
+  }) async {
     final id = await super.saveSnapshot(snapshotId, mutator, context: context);
     if (id != null) {
       final snapshot = await getSnapshot(snapshotId: id, context: context);

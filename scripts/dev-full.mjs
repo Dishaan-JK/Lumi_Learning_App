@@ -55,7 +55,7 @@ if (!await isFrontendOriginAllowed()) {
   process.exit(1)
 }
 
-const frontendProcess = spawn(npm, ['run', 'dev', '--', '--host', '127.0.0.1', '--port', frontendPort, '--strictPort'], { stdio: 'inherit', env: process.env })
+const frontendProcess = spawn(npm, ['run', 'dev:ui', '--', '--host', '127.0.0.1', '--port', frontendPort, '--strictPort'], { stdio: 'inherit', env: process.env })
 
 function stop(signal) {
   frontendProcess.kill(signal)

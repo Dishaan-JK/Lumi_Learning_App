@@ -11,7 +11,7 @@
 .coach-speaker { padding: 0 3px; color: #62695f; font-size: 12px; font-weight: 600; line-height: 1.4; }
 .coach-message-group .coach-message { width: fit-content; max-width: 100%; margin: 0; padding: 13px 15px; border-radius: 12px; }
 .coach-message-group .coach-message p, .coach-message-group .markdown-preview { margin: 0; color: #3f453d; font: 400 14px/1.65 "DM Sans", ui-sans-serif, system-ui, sans-serif; }
-.coach-message-group .markdown-preview h1, .coach-message-group .markdown-preview h2, .coach-message-group .markdown-preview h3 { font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; }
+.coach-message-group .markdown-preview h1, .coach-message-group .markdown-preview h2, .coach-message-group .markdown-preview h3, .coach-message-group .markdown-preview h4, .coach-message-group .markdown-preview h5, .coach-message-group .markdown-preview h6 { font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; }
 .coach-message-group .markdown-preview p + p { margin-top: 10px; }
 .coach-compose textarea { font: 14px/1.6 "DM Sans", ui-sans-serif, system-ui, sans-serif; }
 .recent-chat-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; border-radius: 8px; }

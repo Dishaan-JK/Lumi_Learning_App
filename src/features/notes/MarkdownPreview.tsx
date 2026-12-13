@@ -105,8 +105,8 @@ export function MarkdownPreview({ content, notes = [], onOpenNote = () => {} }: 
       blocks.push(attachment.test(image[2]) ? <figure className="markdown-image" key={`image-${index}`}><img src={image[2]} alt={image[1]} loading="lazy"/><figcaption>{image[1]}</figcaption></figure> : <p className="markdown-invalid-media" key={`image-${index}`}>Image attachment unavailable.</p>)
       continue
     }
-    const heading = /^(#{1,3})\s+(.+)$/.exec(line)
-    if (heading) { flushList(); const level = heading[1].length; const children = inline(heading[2], notes, onOpenNote); if (level === 1) blocks.push(<h1 key={index}>{children}</h1>); else if (level === 2) blocks.push(<h2 key={index}>{children}</h2>); else blocks.push(<h3 key={index}>{children}</h3>); continue }
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line)
+    if (heading) { flushList(); const level = heading[1].length; const children = inline(heading[2], notes, onOpenNote); if (level === 1) blocks.push(<h1 key={index}>{children}</h1>); else if (level === 2) blocks.push(<h2 key={index}>{children}</h2>); else if (level === 3) blocks.push(<h3 key={index}>{children}</h3>); else if (level === 4) blocks.push(<h4 key={index}>{children}</h4>); else if (level === 5) blocks.push(<h5 key={index}>{children}</h5>); else blocks.push(<h6 key={index}>{children}</h6>); continue }
     const item = /^\s*[-*]\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(line)
     if (item) { list.push(<li key={index}>{item[1] !== undefined && <input type="checkbox" checked={item[1].toLowerCase() === 'x'} readOnly aria-label="Task"/>}{inline(item[2], notes, onOpenNote)}</li>); continue }
     flushList()
